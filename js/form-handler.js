@@ -8,6 +8,27 @@ document.addEventListener('DOMContentLoaded', function() {
     ? 'http://localhost:3001/submit-form'
     : 'https://fresh-back.vercel.app/submit-form';
 
+  // Cloudflare Turnstile site key (public). Leave empty to disable the widget.
+  const TURNSTILE_SITE_KEY = '0x4AAAAAAGZjE-06uxPVvwyH';
+
+  // When the page was loaded; the server rejects forms submitted implausibly fast.
+  const renderedAt = Date.now();
+
+  let turnstileWidgetId = null;
+  if (TURNSTILE_SITE_KEY) {
+    window.onTurnstileLoad = function () {
+      turnstileWidgetId = window.turnstile.render('#turnstile-widget', {
+        sitekey: TURNSTILE_SITE_KEY,
+        appearance: 'interaction-only'
+      });
+    };
+    const script = document.createElement('script');
+    script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit&onload=onTurnstileLoad';
+    script.async = true;
+    script.defer = true;
+    document.head.appendChild(script);
+  }
+
   form.addEventListener('submit', async function (e) {
     e.preventDefault();
     if (submitting) return;
@@ -16,6 +37,9 @@ document.addEventListener('DOMContentLoaded', function() {
     window.WebM8Analytics?.form('cleaning_enquiry', 'submit');
 
     const formData = new FormData(this);
+    // The Turnstile token changes on every attempt, so keep it out of the retry snapshot.
+    const turnstileToken = formData.get('cf-turnstile-response') || '';
+    formData.delete('cf-turnstile-response');
     const fields = Object.fromEntries(formData);
     const snapshot = JSON.stringify(fields);
     if (!pendingSubmission || pendingSubmission.snapshot !== snapshot) {
@@ -50,7 +74,13 @@ document.addEventListener('DOMContentLoaded', function() {
           'Content-Type': 'application/json',
           'Accept': 'application/json'
         },
-        body: JSON.stringify({ ...fields, submissionId: pendingSubmission.submissionId, submittedAt: pendingSubmission.submittedAt })
+        body: JSON.stringify({
+          ...fields,
+          submissionId: pendingSubmission.submissionId,
+          submittedAt: pendingSubmission.submittedAt,
+          _ts: renderedAt,
+          'cf-turnstile-response': turnstileToken
+        })
       });
 
       if (!response.ok) {
@@ -80,6 +110,10 @@ document.addEventListener('DOMContentLoaded', function() {
       loadingSpinner.style.display = 'none';
       submitButton.value = 'Submit message';
       submitButton.disabled = false;
+      // Turnstile tokens are single-use; get a fresh one for any retry.
+      if (turnstileWidgetId !== null && window.turnstile) {
+        window.turnstile.reset(turnstileWidgetId);
+      }
     }
   });
 });
